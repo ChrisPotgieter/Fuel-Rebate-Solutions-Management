@@ -1,0 +1,42 @@
+// Firestore Security Rules for Normalized Vehicles Collection
+// Add these rules to your firestore.rules file
+
+// Vehicles collection rules
+match /vehicles/{vehicleId} {
+  // Allow read if user is a member of the company
+  allow read: if request.auth != null && 
+    resource.data.companyId in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.companies;
+  
+  // Allow write if user has edit permissions for the company
+  allow write: if request.auth != null && 
+    resource.data.companyId in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.companies &&
+    hasPermission(request.auth.uid, resource.data.companyId, 'canEditOperationalData');
+  
+  // Allow create if user has edit permissions and is setting correct companyId
+  allow create: if request.auth != null && 
+    request.resource.data.companyId in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.companies &&
+    hasPermission(request.auth.uid, request.resource.data.companyId, 'canEditOperationalData') &&
+    // Ensure required fields are present
+    request.resource.data.keys().hasAll(['companyId', 'vehicleNumber', 'vehicleType', 'currentKmReading', 'isActive', 'createdAt']) &&
+    // Validate data types
+    request.resource.data.companyId is string &&
+    request.resource.data.vehicleNumber is string &&
+    request.resource.data.vehicleType is string &&
+    request.resource.data.currentKmReading is number &&
+    request.resource.data.isActive is bool &&
+    request.resource.data.createdAt is timestamp &&
+    // Ensure KM reading is not negative
+    request.resource.data.currentKmReading >= 0;
+}
+
+// Helper function to check permissions (add to your existing functions)
+function hasPermission(userId, companyId, permission) {
+  return exists(/databases/$(database)/documents/companies/$(companyId)/permissions/$(userId)) &&
+    get(/databases/$(database)/documents/companies/$(companyId)/permissions/$(userId)).data[permission] == true;
+}
+
+// Index recommendations for optimal query performance:
+// 1. Composite index: companyId (Ascending), isActive (Ascending), vehicleNumber (Ascending)
+// 2. Composite index: companyId (Ascending), vehicleType (Ascending), isActive (Ascending)
+// 3. Single field index: companyId (Ascending)
+// 4. Single field index: isActive (Ascending)

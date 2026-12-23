@@ -1,0 +1,46 @@
+# Root
+node_modules/
+.env
+.firebase/
+.firebaserc
+firebase-debug.log
+firebase-debug.*.log
+.firestore/
+*.log
+
+# Firebase Functions
+functions/node_modules/
+functions/lib/
+functions/.env
+functions/.env.*.local
+
+# Firebase Service Account Keys
+*firebase-adminsdk*.json
+
+# Web frontend (React + Vite)
+web/node_modules/
+web/dist/
+web/.env
+web/.env.local
+web/.DS_Store
+web/.cert
+
+# VSCode/OS
+.vscode/
+.DS_Store
+Thumbs.db
+
+# IDEs
+.idea/
+*.iml
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Mac system files
+Icon?
+
+# Local MCP/editor config (may contain secrets)
+.kilocode/

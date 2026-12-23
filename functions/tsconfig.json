@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "module": "commonjs",
+    "target": "es2020",
+    "moduleResolution": "node",
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "strict": true,
+    "noImplicitReturns": true,
+    "noUnusedLocals": true,
+    "typeRoots": ["./node_modules/@types"],
+    "outDir": "lib",
+    "sourceMap": true,
+
+    "lib": ["es2020", "DOM"]
+  },
+  "include": ["src"]
+}

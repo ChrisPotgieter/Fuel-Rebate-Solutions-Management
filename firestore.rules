@@ -1,0 +1,261 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper functions for checking membership and roles (new structure only)
+    function isCompanyMember(companyId, userId) {
+      return isGlobalAdmin(userId) ||
+        exists(/databases/$(database)/documents/companies/$(companyId)/userPermissions/$(userId)) ||
+        exists(/databases/$(database)/documents/companies/$(companyId)/members/$(userId));
+    }
+
+    function getLegacyUserRole(companyId, userId) {
+      let legacyMemberDoc = /databases/$(database)/documents/companies/$(companyId)/members/$(userId);
+      let legacyRole = exists(legacyMemberDoc) ? get(legacyMemberDoc).data.role : null;
+      return legacyRole == 'owner' ? 'Owner' :
+        legacyRole == 'admin' ? 'Admin' :
+        legacyRole == 'member' ? 'Member' :
+        legacyRole == 'accountant' ? 'Accountant' :
+        null;
+    }
+    
+    function getUserRole(companyId, userId) {
+      let userPermissionsDoc = /databases/$(database)/documents/companies/$(companyId)/userPermissions/$(userId);
+      return exists(userPermissionsDoc) ? get(userPermissionsDoc).data.role : getLegacyUserRole(companyId, userId);
+    }
+    
+    function hasRole(companyId, userId, roles) {
+      return isGlobalAdmin(userId) || (getUserRole(companyId, userId) in roles);
+    }
+    
+    function isGlobalAdmin(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.role == 'admin';
+    }
+    
+    // Users can only access their own user document
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+      
+      // Users can only access their own company memberships
+      match /companies/{companyId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+    
+    // Company access based on membership
+    match /companies/{companyId} {
+      // Allow read if user is a member of the company
+      allow read: if request.auth != null && isCompanyMember(companyId, request.auth.uid);
+      
+      // Allow full write only for owners and admins
+      allow create, delete: if request.auth != null && hasRole(companyId, request.auth.uid, ['Owner', 'Admin']);
+      
+      // Allow update for owners and admins (full access)
+      allow update: if request.auth != null && hasRole(companyId, request.auth.uid, ['Owner', 'Admin']);
+      
+      // Allow members to update transaction-related aggregate fields only
+      allow update: if request.auth != null && 
+        isCompanyMember(companyId, request.auth.uid) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'currentBalances', 
+          'monthlyAggregates', 
+          'transactionSummary',
+          'updatedAt'
+        ]);
+      
+      // Company members subcollection (backward compatibility - kept for existing data)
+      match /members/{memberId} {
+        // Members can read all members, but only owners/admins can write
+        allow read: if request.auth != null && isCompanyMember(companyId, request.auth.uid);
+        allow write: if request.auth != null && hasRole(companyId, request.auth.uid, ['Owner', 'Admin']);
+      }
+      
+      // Company invitations subcollection
+      match /invitations/{invitationId} {
+        // Only owners/admins can manage invitations
+        allow read, write: if request.auth != null && hasRole(companyId, request.auth.uid, ['Owner', 'Admin']);
+      }
+      
+      // Transaction subcollection
+      match /transactions/{transactionId} {
+        // All company members can read transactions
+        allow read: if request.auth != null && isCompanyMember(companyId, request.auth.uid);
+        
+        // Only owners, admins, and members can create transactions (not accountants)
+        allow create: if request.auth != null && hasRole(companyId, request.auth.uid, ['Owner', 'Admin', 'Member']);
+        
+        // Only owners and admins can update/delete transactions
+        allow update, delete: if request.auth != null && hasRole(companyId, request.auth.uid, ['Owner', 'Admin']);
+      }
+      
+      // Storage units subcollection
+      match /storageUnits/{unitId} {
+        // All company members can read storage units
+        allow read: if request.auth != null && isCompanyMember(companyId, request.auth.uid);
+        
+        // Only owners, admins, and members can manage storage units
+        allow write: if request.auth != null && hasRole(companyId, request.auth.uid, ['Owner', 'Admin', 'Member']);
+      }
+      
+      // Vehicles subcollection
+      match /vehicles/{vehicleId} {
+        // All company members can read vehicles
+        allow read: if request.auth != null && isCompanyMember(companyId, request.auth.uid);
+        
+        // Only owners, admins, and members can manage vehicles
+        allow write: if request.auth != null && hasRole(companyId, request.auth.uid, ['Owner', 'Admin', 'Member']);
+      }
+      
+      // Transaction users/drivers subcollection
+      match /transactionUsers/{userId} {
+        // All company members can read transaction users
+        allow read: if request.auth != null && isCompanyMember(companyId, request.auth.uid);
+        
+        // Only owners, admins, and members can manage transaction users
+        allow write: if request.auth != null && hasRole(companyId, request.auth.uid, ['Owner', 'Admin', 'Member']);
+      }
+      
+      // Reports subcollection
+      match /reports/{reportId} {
+        // All company members can read reports (including accountants)
+        allow read: if request.auth != null && isCompanyMember(companyId, request.auth.uid);
+        
+        // Only owners, admins, and members can create/update reports
+        allow write: if request.auth != null && hasRole(companyId, request.auth.uid, ['Owner', 'Admin', 'Member']);
+      }
+      
+      // User permissions subcollection (new permission system)
+      match /userPermissions/{userId} {
+        // Users can read their own permissions, owners/admins can read all
+        allow read: if request.auth != null && (
+          request.auth.uid == userId ||
+          hasRole(companyId, request.auth.uid, ['Owner', 'Admin'])
+        );
+        
+        // Only owners can write user permissions
+        allow write: if request.auth != null && hasRole(companyId, request.auth.uid, ['Owner']);
+      }
+      
+      // Company settings subcollection
+      match /settings/{settingId} {
+        // All company members can read settings
+        allow read: if request.auth != null && isCompanyMember(companyId, request.auth.uid);
+        
+        // Only owners can write settings
+        allow write: if request.auth != null && hasRole(companyId, request.auth.uid, ['Owner']);
+      }
+      
+      // Company users subcollection (enhanced user profiles)
+      match /users/{userId} {
+        // All company members can read user profiles
+        allow read: if request.auth != null && isCompanyMember(companyId, request.auth.uid);
+        
+        // Users can update their own profile, owners/admins can update all
+        allow write: if request.auth != null && (
+          request.auth.uid == userId ||
+          hasRole(companyId, request.auth.uid, ['Owner', 'Admin'])
+        );
+      }
+      
+      // Audit trail subcollection
+      match /auditTrail/{auditId} {
+        // Only owners and admins can read audit trail
+        allow read: if request.auth != null && hasRole(companyId, request.auth.uid, ['Owner', 'Admin']);
+        
+        // Allow company members to write audit trail entries
+        allow write: if request.auth != null && isCompanyMember(companyId, request.auth.uid);
+      }
+    }
+    
+    // Top-level normalized vehicles collection
+    match /vehicles/{vehicleId} {
+      // Allow read/write if user is a member of the vehicle's company
+      allow read, write: if request.auth != null && 
+        isCompanyMember(resource.data.companyId, request.auth.uid);
+      
+      // Allow create if user is a member of the specified company
+      allow create: if request.auth != null && 
+        isCompanyMember(request.resource.data.companyId, request.auth.uid);
+    }
+    
+    // Top-level normalized transactions collection
+    match /transactions/{transactionId} {
+      allow read: if request.auth != null &&
+        isCompanyMember(resource.data.companyId, request.auth.uid);
+
+      allow create: if request.auth != null &&
+        isCompanyMember(request.resource.data.companyId, request.auth.uid) &&
+        hasRole(request.resource.data.companyId, request.auth.uid, ['Owner', 'Admin', 'Member']);
+
+      allow update, delete: if request.auth != null &&
+        hasRole(resource.data.companyId, request.auth.uid, ['Owner', 'Admin']);
+    }
+    
+    // Top-level normalized drivers collection
+    match /drivers/{driverId} {
+      // Allow read/write if user is a member of the driver's company
+      allow read, write: if request.auth != null && 
+        isCompanyMember(resource.data.companyId, request.auth.uid);
+      
+      // Allow create if user is a member of the specified company
+      allow create: if request.auth != null && 
+        isCompanyMember(request.resource.data.companyId, request.auth.uid);
+    }
+    
+    // Top-level normalized units collection
+    match /units/{unitId} {
+      // Allow read/write if user is a member of the unit's company
+      allow read, write: if request.auth != null && 
+        isCompanyMember(resource.data.companyId, request.auth.uid);
+      
+      // Allow create if user is a member of the specified company
+      allow create: if request.auth != null && 
+        isCompanyMember(request.resource.data.companyId, request.auth.uid);
+    }
+    
+    // Top-level normalized areas collection
+    match /areas/{areaId} {
+      // Allow read/write if user is a member of the area's company
+      allow read, write: if request.auth != null && 
+        isCompanyMember(resource.data.companyId, request.auth.uid);
+      
+      // Allow create if user is a member of the specified company
+      allow create: if request.auth != null && 
+        isCompanyMember(request.resource.data.companyId, request.auth.uid);
+    }
+    
+    // Top-level normalized work descriptions collection
+    match /workDescriptions/{workDescriptionId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null && isGlobalAdmin(request.auth.uid);
+    }
+    
+    // Top-level normalized product types collection
+    match /productTypes/{productTypeId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null && isGlobalAdmin(request.auth.uid);
+    }
+    
+    match /vehicleTypes/{vehicleTypeId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null && isGlobalAdmin(request.auth.uid);
+    }
+    
+    // Top-level transactions collection
+    match /transactions/{transactionId} {
+      // Allow read if user is a member of the transaction's company
+      allow read: if request.auth != null && 
+        isCompanyMember(resource.data.companyId, request.auth.uid);
+      
+      // Allow create if user is a member of the specified company
+      allow create: if request.auth != null && 
+        isCompanyMember(request.resource.data.companyId, request.auth.uid);
+      
+      // Allow update/delete if user is a member of the transaction's company
+      allow update, delete: if request.auth != null && 
+        isCompanyMember(resource.data.companyId, request.auth.uid);
+    }
+  }
+}

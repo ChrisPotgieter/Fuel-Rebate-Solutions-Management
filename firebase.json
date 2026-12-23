@@ -1,0 +1,62 @@
+{
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local"
+      ],
+      "predeploy": ["npm --prefix functions run build"]
+    }
+  ],
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "hosting": {
+    "public": "web/dist",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "rewrites": [
+      {
+        "source": "/getCaptcha",
+        "function": "getCaptcha"
+      },
+      {
+        "source": "/verifyCaptcha",
+        "function": "getCaptcha"
+      },
+      {
+        "source": "/getCaptcha/**",
+        "function": "getCaptcha"
+      },
+      {
+        "source": "/verifyCaptcha/**",
+        "function": "getCaptcha"
+      },
+      {
+        "source": "/registerUser",
+        "function": "registerUser"
+      },
+      {
+        "source": "/registerUser/**",
+        "function": "registerUser"
+      },
+      {
+        "source": "/requestPasswordReset",
+        "function": "requestPasswordReset"
+      },
+      {
+        "source": "/requestPasswordReset/**",
+        "function": "requestPasswordReset"
+      },
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  }
+}

@@ -1,0 +1,66 @@
+name: Deploy to Firebase Hosting on merge
+'on':
+  push:
+    branches:
+      - main
+jobs:
+  build_and_deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      # Install and build frontend (in /web)
+      - name: Compute build version
+        shell: bash
+        run: |
+          APP_VERSION=$(node -p "require('./package.json').version")
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BUILD_TIME=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          BUILD_VERSION="v${APP_VERSION}+${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
+
+          echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
+          echo "BUILD_VERSION=$BUILD_VERSION" >> $GITHUB_ENV
+          echo "SHORT_SHA=$SHORT_SHA" >> $GITHUB_ENV
+          echo "BUILD_TIME=$BUILD_TIME" >> $GITHUB_ENV
+        working-directory: web
+
+      - name: Write version.json
+        shell: bash
+        run: |
+          cat > public/version.json <<EOF
+          {"semver":"${APP_VERSION}","version":"${BUILD_VERSION}","commitSha":"${GITHUB_SHA}","buildTime":"${BUILD_TIME}"}
+          EOF
+        working-directory: web
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        shell: bash
+        run: |
+          VITE_APP_SEMVER="$APP_VERSION" \
+          VITE_APP_VERSION="$BUILD_VERSION" \
+          VITE_APP_COMMIT_SHA="$SHORT_SHA" \
+          VITE_APP_BUILD_TIME="$BUILD_TIME" \
+          npm run build
+        working-directory: web
+
+      # Deploy to Firebase Hosting
+      - name: Deploy to Firebase Hosting
+        shell: bash
+        env:
+          FIREBASE_SERVICE_ACCOUNT: '${{ secrets.FIREBASE_SERVICE_ACCOUNT_FTSM_WEB_PLATFORM }}'
+        run: |
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$HOME/firebase-key.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$HOME/firebase-key.json"
+
+          npx -y firebase-tools@latest deploy \
+            --only hosting \
+            --project ftsm-web-platform \
+            --message "${BUILD_VERSION}"
